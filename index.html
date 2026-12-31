@@ -27,11 +27,12 @@ body.view aside{opacity:.35;pointer-events:none}
  <button data-add="1">+ 1</button><button data-add="10">+ 10</button><button data-add="100">+ 100</button><button data-add="1000">+ 1000</button></div>
  <h4>TOOLS</h4><div class="g"><button class="on w" data-tool="move">☝️ Move / Select</button>
  <button data-tool="pen">✏️ Pen</button><button data-tool="temp">⏱ Temp pen</button><button data-tool="erase">🧽 Eraser</button><button data-tool="laser">🔴 Laser</button>
- <input type="color" id="ink" value="#111111" class="w" style="width:100%;height:32px" aria-label="Pen colour"></div>
+ <label style="font-size:11px;text-align:center">Pen colour<input type="color" id="ink" value="#111111" style="width:100%;height:32px"></label><label style="font-size:11px;text-align:center">Temp colour<input type="color" id="tempInk" value="#e8590c" style="width:100%;height:32px"></label></div>
  <h4>SELECTED</h4><div class="g"><button class="w" id="up">Regroup to larger</button><button class="w" id="down">Regroup to smaller</button>
- <button id="dup">Duplicate</button><button id="del">Delete</button><button id="lock">Lock</button><button id="all">Select all</button></div>
+ <button id="dup">Duplicate</button><button id="del">Delete</button><button id="lock">Lock</button><button id="all">Select all</button><button class="w" id="arrange">Arrange</button></div>
  <h4>BOARD</h4><div class="g"><button id="undo">Undo</button><button id="clear">Clear</button><button class="w" id="chartBtn">+ Place-value chart</button></div>
 </aside>
+<div id="pop" hidden style="position:fixed;z-index:5;width:220px;background:#fff;border:1px solid #c9ced6;border-radius:12px;padding:12px;box-shadow:0 6px 20px #0003"><div id="popText"></div><input type="range" id="thick" min="1" max="24" step="1" style="width:100%;height:34px"></div>
 <main><div id="stage"><canvas id="c"></canvas><div id="msg"></div><div style="position:absolute;left:8px;bottom:8px;display:flex;gap:4px"><button id="zout" aria-label="Zoom out">−</button><button id="zfit" aria-label="Reset zoom">100%</button><button id="zin" aria-label="Zoom in">+</button></div></div>
 <footer>
  <button id="save" class="live">💾 Save scene</button><span id="list" style="display:flex;gap:6px"></span>
@@ -73,8 +74,8 @@ function render(g,s,live){
     g.fillStyle='#667';g.fillRect(ch.x,ch.y+34,ch.w-3,1);
     if(live){g.font='22px Arial';g.fillText('⤡',ch.x+ch.w-14,ch.y+ch.h-14);g.fillText('✕',ch.x+ch.w-16,ch.y-12)}});
   s.items.forEach(o=>{if(o.hide)return;const b=box(o),p=sprite(o.v,o.k);g.drawImage(p,b.x-1,b.y-1,p.width/8,p.height/8);
-    if(live&&sel.has(o.id)){g.strokeStyle='#2457d6';g.lineWidth=2;g.setLineDash([5,3]);g.strokeRect(b.x-4,b.y-4,b.w+8,b.h+8);g.setLineDash([])}});
-  s.strokes.forEach(t=>{g.globalAlpha=t.end?Math.max(0,Math.min(1,(t.end-Date.now())/600)):1;line(g,t.p,t.c,3)});g.globalAlpha=1;
+    if(live&&sel.has(o.id)){g.strokeStyle='rgba(36,87,214,.4)';g.lineWidth=1.5;g.setLineDash([5,3]);g.strokeRect(b.x-4,b.y-4,b.w+8,b.h+8);g.setLineDash([])}});
+  s.strokes.forEach(t=>{g.globalAlpha=t.end?Math.max(0,Math.min(1,(t.end-Date.now())/600)):1;line(g,t.p,t.c,t.w||3)});g.globalAlpha=1;
 }
 function line(g,p,c,w){g.strokeStyle=c;g.lineWidth=w;g.lineCap=g.lineJoin='round';g.beginPath();g.moveTo(...p[0]);p.forEach(q=>g.lineTo(q[0],q[1]));g.stroke()}
 function frame(){
@@ -122,6 +123,26 @@ function regroup(up){
   if(!up){S.items=S.items.filter(o=>!gone.has(o.id)).concat(made);sel=new Set(made.map(o=>o.id))}else sel.clear();
   anim={t0:performance.now(),m:moves,done(){if(up){S.items=S.items.filter(o=>!gone.has(o.id)).concat(made);sel=new Set(made.map(o=>o.id))}}};
 }
+/* tidy the selected pieces (or everything): ones in columns of 10, tens in rows of 10, hundreds and thousands in rows of 5 */
+function arrange(){
+  if(anim||view!=null)return;
+  const list=S.items.filter(o=>!o.lock&&(!sel.size||sel.has(o.id)));if(!list.length)return;
+  mark();
+  const groups={};list.forEach(o=>(groups[o.v+o.k]=groups[o.v+o.k]||[]).push(o));
+  const moves=[],done=[];
+  Object.values(groups).map(g=>({g,x:Math.min(...g.map(o=>box(o).x)),y:Math.min(...g.map(o=>box(o).y))})).sort((a,b)=>a.x-b.x).forEach(({g,x,y})=>{
+    const {v,k}=g[0],b=box(g[0]),n=g.length,d=k=='d';
+    const sx=d?60:v==1?18:v==10?16:b.w+10,sy=d?60:v==1?14:b.h+12;
+    const cell=i=>v==1?[Math.floor(i/10),i%10]:[i%(v==10?10:5),Math.floor(i/(v==10?10:5))];
+    const cols=v==1?Math.ceil(n/10):Math.min(n,v==10?10:5),rows=v==1?Math.min(n,10):Math.ceil(n/(v==10?10:5));
+    const w=(cols-1)*sx+b.w,h=(rows-1)*sy+b.h;
+    done.forEach(r=>{if(x<r.x+r.w+16&&x+w+16>r.x&&y<r.y+r.h&&y+h>r.y)x=r.x+r.w+16});
+    done.push({x,y,w,h});
+    g.sort((a,c)=>a.y-c.y||a.x-c.x).forEach((o,i)=>{const [c,r]=cell(i);moves.push({o,a:[o.x,o.y],b:[x+c*sx+b.w/2,y+r*sy+b.h/2]})});
+  });
+  anim={t0:performance.now(),m:moves,done(){}};
+}
+$('#arrange').onclick=arrange;
 const act=fn=>()=>{if(anim||view!=null)return;mark();fn();persist()};
 $('#up').onclick=()=>regroup(true);$('#down').onclick=()=>regroup(false);
 $('#dup').onclick=act(()=>{const n=S.items.filter(o=>sel.has(o.id)).map(o=>make(o.v,o.k,o.x+24,o.y+24));S.items.push(...n);sel=new Set(n.map(o=>o.id))});
@@ -140,6 +161,20 @@ $$('[data-add]').forEach(b=>b.onclick=act(()=>{const v=+b.dataset.add,i=S.items.
 function setTool(t){tool=t;$$('[data-tool]').forEach(b=>b.classList.toggle('on',b.dataset.tool==t))}
 $$('[data-tool]').forEach(b=>b.onclick=()=>setTool(b.dataset.tool));
 $$('[data-kind]').forEach(b=>b.onclick=()=>{kind=b.dataset.kind;$$('[data-kind]').forEach(x=>x.classList.toggle('on',x==b))});
+
+/* long press (or right-click) on a pen button: thickness slider */
+const widths={pen:3,temp:3};
+try{Object.assign(widths,JSON.parse(localStorage.getItem('baseTenPen')))}catch(e){}
+let popTool;
+const label=()=>$('#popText').textContent=(popTool=='pen'?'Pen':'Temp pen')+' thickness: '+widths[popTool];
+function openPop(b){popTool=b.dataset.tool;setTool(popTool);$('#thick').value=widths[popTool];label();
+  const r=b.getBoundingClientRect(),m=$('#pop');m.hidden=false;m.style.left=Math.min(r.right+8,innerWidth-230)+'px';m.style.top=Math.max(8,Math.min(r.top,innerHeight-90))+'px'}
+['pen','temp'].forEach(t=>{const b=$('[data-tool='+t+']');let timer;
+  b.addEventListener('pointerdown',()=>timer=setTimeout(()=>openPop(b),500));
+  ['pointerup','pointerleave','pointercancel'].forEach(n=>b.addEventListener(n,()=>clearTimeout(timer)));
+  b.addEventListener('contextmenu',e=>{e.preventDefault();clearTimeout(timer);openPop(b)})});
+$('#thick').oninput=e=>{widths[popTool]=+e.target.value;label();try{localStorage.setItem('baseTenPen',JSON.stringify(widths))}catch(x){}};
+document.addEventListener('pointerdown',e=>{if(!$('#pop').contains(e.target))$('#pop').hidden=true},true);
 
 /* ---------- pointer ---------- */
 const spos=e=>{const r=cv.getBoundingClientRect();return[e.clientX-r.left,e.clientY-r.top]};
@@ -167,7 +202,7 @@ cv.onpointerdown=e=>{
   if(e.pointerType=='touch'&&penUsed&&inking&&view==null)return;
   if(view!=null){drag={id:e.pointerId,type:'pan',q:spos(e)};return}
   drag={id:e.pointerId,s:p,p,pen:e.pointerType=='pen',touch:e.pointerType=='touch',before:inking&&tool!='erase'?null:copyS()};
-  if(tool=='pen'||tool=='temp'){drag.type='ink';drag.t={id:nextId++,p:[p],c:$('#ink').value,temp:tool=='temp'};S.strokes.push(drag.t)}
+  if(tool=='pen'||tool=='temp'){drag.type='ink';drag.t={id:nextId++,p:[p],c:$(tool=='temp'?'#tempInk':'#ink').value,temp:tool=='temp',w:widths[tool]};S.strokes.push(drag.t)}
   else if(tool=='erase'){drag.type='erase';erase(p)}
   else if(tool=='laser'){drag.type='laser';laser=[[...p,Date.now()]]}
   else{const o=[...S.items].reverse().find(o=>inside(p,box(o)));
