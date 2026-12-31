@@ -100,7 +100,9 @@ function frame(){
 function toast(t){const m=$('#msg');m.textContent=t;m.style.opacity=1;clearTimeout(m.t);m.t=setTimeout(()=>m.style.opacity=0,2200)}
 const copyS=()=>JSON.stringify({items:S.items,strokes:S.strokes.filter(t=>!t.temp),charts:S.charts});
 function mark(){hist.push(copyS());if(hist.length>60)hist.shift()}
-function persist(){try{localStorage.setItem('baseTen',JSON.stringify({S:JSON.parse(copyS()),scenes,nextId}))}catch(e){toast('Storage is full. Export your scenes to PDF.')}}
+let saveT,penUsed=false;
+function persist(){clearTimeout(saveT);saveT=setTimeout(()=>drag?persist():flush(),1200)}
+function flush(){clearTimeout(saveT);try{localStorage.setItem('baseTen',JSON.stringify({S:JSON.parse(copyS()),scenes,nextId}))}catch(e){toast('Storage is full. Export your scenes to PDF.')}}
 const make=(v,k,x,y)=>({id:nextId++,v,k,x,y});
 const picked=()=>S.items.filter(o=>sel.has(o.id)&&!o.lock);
 /* positions of ten smaller pieces when assembled into one larger piece (v = larger) */
@@ -127,7 +129,7 @@ $('#del').onclick=act(()=>{const d=new Set(picked().map(o=>o.id));S.items=S.item
 $('#lock').onclick=act(()=>{const g=S.items.filter(o=>sel.has(o.id)),l=g.some(o=>!o.lock);g.forEach(o=>o.lock=l)});
 $('#all').onclick=()=>{sel=new Set(S.items.map(o=>o.id));setTool('move')};
 $('#clear').onclick=act(()=>{S.items=[];S.strokes=[];S.charts=[];sel.clear()});
-$('#undo').onclick=()=>{if(!anim&&hist.length){S=JSON.parse(hist.pop());sel.clear();persist()}};
+$('#undo').onclick=()=>{if(!anim&&hist.length){const h=hist.pop();if(h.ink)S.strokes=S.strokes.filter(t=>t.id!=h.ink);else S=JSON.parse(h);sel.clear();persist()}};
 $('#chartBtn').onclick=act(()=>{const n=S.charts.length%5*30,vw=W/cam.z,vh=H/cam.z,w=Math.max(220,Math.min(375,vw-20));
   S.charts.push({x:cam.x+Math.max(10,vw-w-15)-n,y:cam.y+34+n,w,h:Math.max(150,vh-48)})});
 $$('[data-add]').forEach(b=>b.onclick=act(()=>{const v=+b.dataset.add,i=S.items.filter(o=>o.v==v).length,ch=S.charts[S.charts.length-1],col=3-Math.log10(v);
@@ -148,6 +150,7 @@ $('#zfit').onclick=()=>{cam.x=cam.y=0;cam.z=1;zoomAt([0,0],1)};
 cv.addEventListener('wheel',e=>{e.preventDefault();if(e.ctrlKey||e.metaKey)zoomAt(spos(e),cam.z*Math.exp(-e.deltaY*.01));else{cam.x+=e.deltaX/cam.z;cam.y+=e.deltaY/cam.z}},{passive:false});
 const fingers=new Map;let pinch=null;
 function two(){const [a,b]=[...fingers.values()];return{m:[(a[0]+b[0])/2,(a[1]+b[1])/2],d:Math.hypot(a[0]-b[0],a[1]-b[1])||1}}
+function cancelTouch(){if(drag&&drag.touch)cancel()}
 function cancel(){if(!drag)return;const d=drag;drag=null;
   if(d.type=='ink')S.strokes=S.strokes.filter(t=>t!=d.t);
   else if(['items','chart','size','erase'].includes(d.type))S=JSON.parse(d.before)}
@@ -156,11 +159,15 @@ function erase(p){S.strokes=S.strokes.filter(t=>!t.p.some((a,i)=>{const b=t.p[i+
   const u=Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/(dx*dx+dy*dy||1)));return Math.hypot(p[0]-a[0]-u*dx,p[1]-a[1]-u*dy)<14}))}
 cv.onpointerdown=e=>{
   cv.setPointerCapture(e.pointerId);
+  const inking=['pen','temp','erase','laser'].includes(tool);
+  if(e.pointerType=='pen'){penUsed=true;cancelTouch();fingers.clear();pinch=null;if(drag&&drag.pen)drag=null}
+  if(e.pointerType=='touch'&&drag&&drag.pen)return;
   if(e.pointerType=='touch'){fingers.set(e.pointerId,spos(e));if(fingers.size==2){cancel();pinch=two();return}if(fingers.size>2)return}
   if(pinch||anim||drag)return;const p=pos(e);
+  if(e.pointerType=='touch'&&penUsed&&inking&&view==null)return;
   if(view!=null){drag={id:e.pointerId,type:'pan',q:spos(e)};return}
-  drag={id:e.pointerId,s:p,p,before:copyS()};
-  if(tool=='pen'||tool=='temp'){drag.type='ink';drag.t={p:[p],c:$('#ink').value,temp:tool=='temp'};S.strokes.push(drag.t)}
+  drag={id:e.pointerId,s:p,p,pen:e.pointerType=='pen',touch:e.pointerType=='touch',before:inking&&tool!='erase'?null:copyS()};
+  if(tool=='pen'||tool=='temp'){drag.type='ink';drag.t={id:nextId++,p:[p],c:$('#ink').value,temp:tool=='temp'};S.strokes.push(drag.t)}
   else if(tool=='erase'){drag.type='erase';erase(p)}
   else if(tool=='laser'){drag.type='laser';laser=[[...p,Date.now()]]}
   else{const o=[...S.items].reverse().find(o=>inside(p,box(o)));
@@ -178,7 +185,7 @@ cv.onpointermove=e=>{
   if(!drag||e.pointerId!=drag.id)return;
   if(drag.type=='pan'){const q=spos(e);cam.x-=(q[0]-drag.q[0])/cam.z;cam.y-=(q[1]-drag.q[1])/cam.z;drag.q=q;return}const p=drag.p=pos(e),dx=p[0]-drag.s[0],dy=p[1]-drag.s[1];
   if(Math.hypot(dx,dy)*cam.z>6)drag.moved=true;
-  if(drag.type=='ink')drag.t.p.push(p);
+  if(drag.type=='ink'){const all=e.getCoalescedEvents?e.getCoalescedEvents():[];(all.length?all:[e]).forEach(q=>drag.t.p.push(pos(q)))}
   if(drag.type=='erase')erase(p);
   if(drag.type=='laser')laser.push([...p,Date.now()]);
   if(drag.type=='items'&&drag.moved)drag.g.forEach(([o,x,y])=>{o.x=x+dx;o.y=y+dy});
@@ -195,8 +202,12 @@ cv.onpointerup=cv.onpointercancel=e=>{
   if(d.type=='laser')return;
   if(d.type=='close'&&!d.moved)S.charts.splice(d.i,1);
   if(d.type=='ink'&&d.t.temp){d.t.end=Date.now()+5000;return}
-  if(d.before!=copyS()){hist.push(d.before);persist()}
+  if(d.type=='ink'){hist.push({ink:d.t.id});if(hist.length>60)hist.shift();persist();return}
+  if(d.before&&d.before!=copyS()){hist.push(d.before);persist()}
 };
+addEventListener('pagehide',flush);document.addEventListener('visibilitychange',()=>{if(document.hidden)flush()});
+/* stops iPad Scribble and gestures from swallowing quick strokes */
+['touchstart','touchmove','touchend'].forEach(n=>cv.addEventListener(n,e=>e.preventDefault(),{passive:false}));
 onkeydown=e=>{const m=e.ctrlKey||e.metaKey;
   if(e.key=='Delete'||e.key=='Backspace'){e.preventDefault();$('#del').click()}
   if(m&&e.key=='z'){e.preventDefault();$('#undo').click()}
