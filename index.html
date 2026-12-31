@@ -30,9 +30,9 @@ body.view aside{opacity:.35;pointer-events:none}
  <input type="color" id="ink" value="#111111" class="w" style="width:100%;height:32px" aria-label="Pen colour"></div>
  <h4>SELECTED</h4><div class="g"><button class="w" id="up">Regroup to larger</button><button class="w" id="down">Regroup to smaller</button>
  <button id="dup">Duplicate</button><button id="del">Delete</button><button id="lock">Lock</button><button id="all">Select all</button></div>
- <h4>BOARD</h4><div class="g"><button id="undo">Undo</button><button id="clear">Clear</button><button class="on w" id="chartBtn">Place-value chart</button></div>
+ <h4>BOARD</h4><div class="g"><button id="undo">Undo</button><button id="clear">Clear</button><button class="w" id="chartBtn">+ Place-value chart</button></div>
 </aside>
-<main><div id="stage"><canvas id="c"></canvas><div id="msg"></div></div>
+<main><div id="stage"><canvas id="c"></canvas><div id="msg"></div><div style="position:absolute;left:8px;bottom:8px;display:flex;gap:4px"><button id="zout" aria-label="Zoom out">−</button><button id="zfit" aria-label="Reset zoom">100%</button><button id="zin" aria-label="Zoom in">+</button></div></div>
 <footer>
  <button id="save" class="live">💾 Save scene</button><span id="list" style="display:flex;gap:6px"></span>
  <button class="v" id="back">↩ Back to current</button><button class="v" id="remove">Delete scene</button>
@@ -42,15 +42,16 @@ body.view aside{opacity:.35;pointer-events:none}
 const $=s=>document.querySelector(s),$$=s=>document.querySelectorAll(s);
 const cv=$('#c'),cx=cv.getContext('2d'),U=7;
 const COL={1:['#fdf63c','#d5cf0c','#fffb9a'],10:['#00bd8a','#008a66','#2fe6b4'],100:['#3a8bd8','#256bad','#86c4ff'],1000:['#f91515','#c60d0d','#ff6b6b']};
-let S={items:[],strokes:[],chart:null},scenes=[],view=null,sel=new Set,tool='move',kind='c',hist=[],nextId=1,drag=null,anim=null,laser=[],W=0,H=0;
+let S={items:[],strokes:[],charts:[]},scenes=[],view=null,sel=new Set,tool='move',kind='c',hist=[],nextId=1,drag=null,anim=null,laser=[],W=0,H=0,cam={z:1,x:0,y:0},liveCam=cam;
 
 /* ---------- drawing ---------- */
 const size=(v,k)=>k=='d'?[54,54]:v==1?[U,U]:v==10?[U,U*10]:[U*10,U*10];
-const depth=v=>v==1000?24:4;
+const DU=U*.5*Math.SQRT1_2;
+const depth=v=>(v==1000?10:1)*DU;
 const sprites={};
 function sprite(v,k){
   if(sprites[v+k])return sprites[v+k];
-  const [w,h]=size(v,k),d=k=='c'?depth(v):0,c=document.createElement('canvas'),g=c.getContext('2d'),R=3;
+  const [w,h]=size(v,k),d=k=='c'?depth(v):0,c=document.createElement('canvas'),g=c.getContext('2d'),R=8;
   c.width=(w+d+2)*R;c.height=(h+d+2)*R;g.scale(R,R);g.translate(1,1);
   g.strokeStyle='#123';g.lineWidth=.6;const [face,top,side]=COL[v];
   const poly=(p,f)=>{g.beginPath();p.forEach((q,i)=>i?g.lineTo(...q):g.moveTo(...q));g.closePath();if(f){g.fillStyle=f;g.fill()}g.stroke()};
@@ -60,21 +61,19 @@ function sprite(v,k){
     poly([[0,d],[w,d],[w,d+h],[0,d+h]],face);poly([[0,d],[d,0],[w+d,0],[w,d]],top);poly([[w,d],[w+d,0],[w+d,h],[w,d+h]],side);
     for(let x=U;x<w;x+=U){poly([[x,d],[x,d+h]]);poly([[x,d],[x+d,0]])}
     for(let y=U;y<h;y+=U){poly([[0,d+y],[w,d+y]]);poly([[w,d+y],[w+d,y]])}
-    if(v==1000)for(let t=U*d/70;t<d;t+=d/10){poly([[t,d-t],[w+t,d-t]]);poly([[w+t,d-t],[w+t,d+h-t]])}
+    if(v==1000)for(let t=d/10;t<d-.1;t+=d/10){poly([[t,d-t],[w+t,d-t]]);poly([[w+t,d-t],[w+t,d+h-t]])}
   }
   return sprites[v+k]=c;
 }
 function box(o){const [w,h]=size(o.v,o.k),d=o.k=='c'?depth(o.v):0;return{x:o.x-(w+d)/2,y:o.y-(h+d)/2,w:w+d,h:h+d}}
 function render(g,s,live){
-  const ch=s.chart;
-  if(ch&&ch.on){const cw=ch.w/4;
+  (s.charts||(s.chart&&s.chart.on?[s.chart]:[])).forEach(ch=>{const cw=ch.w/4;
     ['Thousands','Hundreds','Tens','Ones'].forEach((n,i)=>{g.fillStyle=['#ffc9d6','#a8ecff','#b8ffb0','#fff6ad'][i];g.fillRect(ch.x+i*cw,ch.y,cw-3,ch.h);
       g.fillStyle='#111';g.font=`bold ${Math.min(17,cw/6)}px Arial`;g.textAlign='center';g.textBaseline='middle';g.fillText(n,ch.x+i*cw+cw/2,ch.y+18)});
     g.fillStyle='#667';g.fillRect(ch.x,ch.y+34,ch.w-3,1);
-    if(live){g.font='22px Arial';g.fillText('⤡',ch.x+ch.w-14,ch.y+ch.h-14)}}
-  s.items.forEach(o=>{if(o.hide)return;const b=box(o),p=sprite(o.v,o.k);g.drawImage(p,b.x-1,b.y-1,p.width/3,p.height/3);
-    if(live&&sel.has(o.id)){g.strokeStyle='#2457d6';g.lineWidth=2;g.setLineDash([5,3]);g.strokeRect(b.x-4,b.y-4,b.w+8,b.h+8);g.setLineDash([])}
-    if(o.lock&&live){g.font='13px Arial';g.fillText('🔒',b.x+b.w,b.y)}});
+    if(live){g.font='22px Arial';g.fillText('⤡',ch.x+ch.w-14,ch.y+ch.h-14);g.fillText('✕',ch.x+ch.w-16,ch.y-12)}});
+  s.items.forEach(o=>{if(o.hide)return;const b=box(o),p=sprite(o.v,o.k);g.drawImage(p,b.x-1,b.y-1,p.width/8,p.height/8);
+    if(live&&sel.has(o.id)){g.strokeStyle='#2457d6';g.lineWidth=2;g.setLineDash([5,3]);g.strokeRect(b.x-4,b.y-4,b.w+8,b.h+8);g.setLineDash([])}});
   s.strokes.forEach(t=>{g.globalAlpha=t.end?Math.max(0,Math.min(1,(t.end-Date.now())/600)):1;line(g,t.p,t.c,3)});g.globalAlpha=1;
 }
 function line(g,p,c,w){g.strokeStyle=c;g.lineWidth=w;g.lineCap=g.lineJoin='round';g.beginPath();g.moveTo(...p[0]);p.forEach(q=>g.lineTo(q[0],q[1]));g.stroke()}
@@ -82,12 +81,12 @@ function frame(){
   const r=cv.getBoundingClientRect(),R=devicePixelRatio||1;W=r.width;H=r.height;
   if(cv.width!=Math.round(W*R)||cv.height!=Math.round(H*R)){cv.width=Math.round(W*R);cv.height=Math.round(H*R)}
   cx.setTransform(R,0,0,R,0,0);cx.clearRect(0,0,W,H);
-  if(!S.chart)S.chart={on:true,x:Math.max(10,W-390),y:14,w:375,h:H-28};
-  if(view!=null){const s=scenes[view],f=Math.min(W/s.W,H/s.H);cx.scale(f,f);render(cx,s,false)}
+  if(view!=null){const s=scenes[view],f=Math.min(W/s.W,H/s.H);cx.scale(cam.z,cam.z);cx.translate(-cam.x,-cam.y);cx.scale(f*(s.z||1),f*(s.z||1));cx.translate(-(s.px||0),-(s.py||0));render(cx,s,false)}
   else{
     S.strokes=S.strokes.filter(t=>!t.end||t.end>Date.now());
     if(anim){let t=Math.min(1,(performance.now()-anim.t0)/800);t=t*t*(3-2*t);
       anim.m.forEach(m=>{m.o.x=m.a[0]+(m.b[0]-m.a[0])*t;m.o.y=m.a[1]+(m.b[1]-m.a[1])*t})}
+    cx.scale(cam.z,cam.z);cx.translate(-cam.x,-cam.y);
     render(cx,S,true);
     if(anim&&performance.now()-anim.t0>=800){const done=anim.done;anim=null;done();persist()}
     laser=laser.filter(p=>Date.now()-p[2]<500);
@@ -99,13 +98,13 @@ function frame(){
 
 /* ---------- actions ---------- */
 function toast(t){const m=$('#msg');m.textContent=t;m.style.opacity=1;clearTimeout(m.t);m.t=setTimeout(()=>m.style.opacity=0,2200)}
-const copyS=()=>JSON.stringify({items:S.items,strokes:S.strokes.filter(t=>!t.temp),chart:S.chart});
+const copyS=()=>JSON.stringify({items:S.items,strokes:S.strokes.filter(t=>!t.temp),charts:S.charts});
 function mark(){hist.push(copyS());if(hist.length>60)hist.shift()}
 function persist(){try{localStorage.setItem('baseTen',JSON.stringify({S:JSON.parse(copyS()),scenes,nextId}))}catch(e){toast('Storage is full. Export your scenes to PDF.')}}
-const make=(v,k,x,y)=>({id:nextId++,v,k,x:Math.max(30,Math.min(W-30,x)),y:Math.max(40,Math.min(H-40,y))});
+const make=(v,k,x,y)=>({id:nextId++,v,k,x,y});
 const picked=()=>S.items.filter(o=>sel.has(o.id)&&!o.lock);
 /* positions of ten smaller pieces when assembled into one larger piece (v = larger) */
-const joined=(v,k,x,y,i)=>k=='d'?[x,y]:v==10?[x,y+(i-4.5)*U]:v==100?[x+(i-4.5)*U,y]:[x+(4.5-i)*2.4,y+(i-4.5)*2.4];
+const joined=(v,k,x,y,i)=>k=='d'?[x,y]:v==10?[x,y+(i-4.5)*U]:v==100?[x+(i-4.5)*U,y]:[x+(4.5-i)*DU,y+(i-4.5)*DU];
 /* spread-out positions for ten pieces */
 function spread(v,k,x,y,i){const gx=k=='d'?60:v==1?22:v==10?20:82,gy=k=='d'?60:v==1?22:82;
   return v==10&&k=='c'?[x+(i-4.5)*gx,y]:[x+(i%5-2)*gx,y+(Math.floor(i/5)-.5)*gy]}
@@ -127,52 +126,74 @@ $('#dup').onclick=act(()=>{const n=S.items.filter(o=>sel.has(o.id)).map(o=>make(
 $('#del').onclick=act(()=>{const d=new Set(picked().map(o=>o.id));S.items=S.items.filter(o=>!d.has(o.id));sel.clear()});
 $('#lock').onclick=act(()=>{const g=S.items.filter(o=>sel.has(o.id)),l=g.some(o=>!o.lock);g.forEach(o=>o.lock=l)});
 $('#all').onclick=()=>{sel=new Set(S.items.map(o=>o.id));setTool('move')};
-$('#clear').onclick=act(()=>{S.items=[];S.strokes=[];sel.clear()});
-$('#undo').onclick=()=>{if(!anim&&hist.length){S=JSON.parse(hist.pop());sel.clear();$('#chartBtn').classList.toggle('on',S.chart.on);persist()}};
-$('#chartBtn').onclick=act(()=>{S.chart.on=!S.chart.on;$('#chartBtn').classList.toggle('on',S.chart.on)});
-$$('[data-add]').forEach(b=>b.onclick=act(()=>{const v=+b.dataset.add,i=S.items.filter(o=>o.v==v).length,ch=S.chart,col=3-Math.log10(v);
+$('#clear').onclick=act(()=>{S.items=[];S.strokes=[];S.charts=[];sel.clear()});
+$('#undo').onclick=()=>{if(!anim&&hist.length){S=JSON.parse(hist.pop());sel.clear();persist()}};
+$('#chartBtn').onclick=act(()=>{const n=S.charts.length%5*30,vw=W/cam.z,vh=H/cam.z,w=Math.max(220,Math.min(375,vw-20));
+  S.charts.push({x:cam.x+Math.max(10,vw-w-15)-n,y:cam.y+34+n,w,h:Math.max(150,vh-48)})});
+$$('[data-add]').forEach(b=>b.onclick=act(()=>{const v=+b.dataset.add,i=S.items.filter(o=>o.v==v).length,ch=S.charts[S.charts.length-1],col=3-Math.log10(v);
   const step=v==1?22:v==10?18:40;let x,y;
-  if(ch.on){x=ch.x+ch.w/4*(col+.5)+(i%3-1)*(v<100?step:5);y=ch.y+90+(v>=100?i%8*40:Math.floor(i/3)%5*(v==10?80:step))}
-  else{x=60+(3-col)*130+i%5*step;y=80+Math.floor(i/5)%6*(v<100?80:45)}
+  if(ch){x=ch.x+ch.w/4*(col+.5)+(i%3-1)*(v<100?step:5);y=ch.y+90+(v>=100?i%8*40:Math.floor(i/3)%5*(v==10?80:step))}
+  else{x=cam.x+60+(3-col)*130+i%5*step;y=cam.y+80+Math.floor(i/5)%6*(v<100?80:45)}
   S.items.push(make(v,kind,x,y))}));
 function setTool(t){tool=t;$$('[data-tool]').forEach(b=>b.classList.toggle('on',b.dataset.tool==t))}
 $$('[data-tool]').forEach(b=>b.onclick=()=>setTool(b.dataset.tool));
 $$('[data-kind]').forEach(b=>b.onclick=()=>{kind=b.dataset.kind;$$('[data-kind]').forEach(x=>x.classList.toggle('on',x==b))});
 
 /* ---------- pointer ---------- */
-const pos=e=>{const r=cv.getBoundingClientRect();return[e.clientX-r.left,e.clientY-r.top]};
+const spos=e=>{const r=cv.getBoundingClientRect();return[e.clientX-r.left,e.clientY-r.top]};
+const pos=e=>{const [x,y]=spos(e);return[x/cam.z+cam.x,y/cam.z+cam.y]};
+function zoomAt(q,z){z=Math.max(.3,Math.min(4,z));cam.x+=q[0]/cam.z-q[0]/z;cam.y+=q[1]/cam.z-q[1]/z;cam.z=z;$('#zfit').textContent=Math.round(z*100)+'%'}
+$('#zin').onclick=()=>zoomAt([W/2,H/2],cam.z*1.25);$('#zout').onclick=()=>zoomAt([W/2,H/2],cam.z/1.25);
+$('#zfit').onclick=()=>{cam.x=cam.y=0;cam.z=1;zoomAt([0,0],1)};
+cv.addEventListener('wheel',e=>{e.preventDefault();if(e.ctrlKey||e.metaKey)zoomAt(spos(e),cam.z*Math.exp(-e.deltaY*.01));else{cam.x+=e.deltaX/cam.z;cam.y+=e.deltaY/cam.z}},{passive:false});
+const fingers=new Map;let pinch=null;
+function two(){const [a,b]=[...fingers.values()];return{m:[(a[0]+b[0])/2,(a[1]+b[1])/2],d:Math.hypot(a[0]-b[0],a[1]-b[1])||1}}
+function cancel(){if(!drag)return;const d=drag;drag=null;
+  if(d.type=='ink')S.strokes=S.strokes.filter(t=>t!=d.t);
+  else if(['items','chart','size','erase'].includes(d.type))S=JSON.parse(d.before)}
 const inside=(p,b,m=6)=>p[0]>=b.x-m&&p[0]<=b.x+b.w+m&&p[1]>=b.y-m&&p[1]<=b.y+b.h+m;
 function erase(p){S.strokes=S.strokes.filter(t=>!t.p.some((a,i)=>{const b=t.p[i+1]||a,dx=b[0]-a[0],dy=b[1]-a[1];
   const u=Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/(dx*dx+dy*dy||1)));return Math.hypot(p[0]-a[0]-u*dx,p[1]-a[1]-u*dy)<14}))}
 cv.onpointerdown=e=>{
-  if(view!=null||anim||drag)return;cv.setPointerCapture(e.pointerId);const p=pos(e),ch=S.chart;
+  cv.setPointerCapture(e.pointerId);
+  if(e.pointerType=='touch'){fingers.set(e.pointerId,spos(e));if(fingers.size==2){cancel();pinch=two();return}if(fingers.size>2)return}
+  if(pinch||anim||drag)return;const p=pos(e);
+  if(view!=null){drag={id:e.pointerId,type:'pan',q:spos(e)};return}
   drag={id:e.pointerId,s:p,p,before:copyS()};
   if(tool=='pen'||tool=='temp'){drag.type='ink';drag.t={p:[p],c:$('#ink').value,temp:tool=='temp'};S.strokes.push(drag.t)}
   else if(tool=='erase'){drag.type='erase';erase(p)}
   else if(tool=='laser'){drag.type='laser';laser=[[...p,Date.now()]]}
   else{const o=[...S.items].reverse().find(o=>inside(p,box(o)));
     if(o){drag.type='items';drag.o=o;const g=sel.has(o.id)?picked():o.lock?[]:[o];drag.g=g.map(q=>[q,q.x,q.y])}
-    else if(ch.on&&inside(p,{x:ch.x+ch.w-30,y:ch.y+ch.h-30,w:30,h:30},8)){drag.type='size';drag.c={...ch}}
-    else if(ch.on&&inside(p,{x:ch.x,y:ch.y,w:ch.w,h:34},0)){drag.type='chart';drag.c={...ch}}
-    else drag.type='box'}
+    else for(let i=S.charts.length-1;i>=0&&!drag.type;i--){const c=S.charts[i];
+      if(inside(p,{x:c.x+c.w-30,y:c.y-27,w:28,h:27},2))drag.type='close';
+      else if(inside(p,{x:c.x+c.w-30,y:c.y+c.h-30,w:30,h:30},8))drag.type='size';
+      else if(inside(p,{x:c.x,y:c.y,w:c.w,h:34},0))drag.type='chart';
+      if(drag.type){drag.i=i;drag.c={...c}}}
+    if(!drag.type)drag.type='box'}
 };
 cv.onpointermove=e=>{
-  if(!drag||e.pointerId!=drag.id)return;const p=drag.p=pos(e),dx=p[0]-drag.s[0],dy=p[1]-drag.s[1];
-  if(Math.hypot(dx,dy)>6)drag.moved=true;
+  if(fingers.has(e.pointerId)){fingers.set(e.pointerId,spos(e));
+    if(pinch&&fingers.size>1){const n=two();cam.x-=(n.m[0]-pinch.m[0])/cam.z;cam.y-=(n.m[1]-pinch.m[1])/cam.z;zoomAt(n.m,cam.z*n.d/pinch.d);pinch=n;return}}
+  if(!drag||e.pointerId!=drag.id)return;
+  if(drag.type=='pan'){const q=spos(e);cam.x-=(q[0]-drag.q[0])/cam.z;cam.y-=(q[1]-drag.q[1])/cam.z;drag.q=q;return}const p=drag.p=pos(e),dx=p[0]-drag.s[0],dy=p[1]-drag.s[1];
+  if(Math.hypot(dx,dy)*cam.z>6)drag.moved=true;
   if(drag.type=='ink')drag.t.p.push(p);
   if(drag.type=='erase')erase(p);
   if(drag.type=='laser')laser.push([...p,Date.now()]);
   if(drag.type=='items'&&drag.moved)drag.g.forEach(([o,x,y])=>{o.x=x+dx;o.y=y+dy});
-  if(drag.type=='chart'){S.chart.x=drag.c.x+dx;S.chart.y=drag.c.y+dy}
-  if(drag.type=='size'){S.chart.w=Math.max(220,drag.c.w+dx);S.chart.h=Math.max(150,drag.c.h+dy)}
+  if(drag.type=='chart'){S.charts[drag.i].x=drag.c.x+dx;S.charts[drag.i].y=drag.c.y+dy}
+  if(drag.type=='size'){S.charts[drag.i].w=Math.max(220,drag.c.w+dx);S.charts[drag.i].h=Math.max(150,drag.c.h+dy)}
 };
 cv.onpointerup=cv.onpointercancel=e=>{
-  if(!drag||e.pointerId!=drag.id)return;const d=drag;drag=null;
+  fingers.delete(e.pointerId);if(!fingers.size)pinch=null;
+  if(!drag||e.pointerId!=drag.id)return;const d=drag;drag=null;if(d.type=='pan')return;
   if(d.type=='items'&&!d.moved){sel.has(d.o.id)?sel.delete(d.o.id):sel.add(d.o.id);return}
   if(d.type=='box'){if(!d.moved)return sel.clear();
     const x=Math.min(d.s[0],d.p[0]),y=Math.min(d.s[1],d.p[1]),x2=Math.max(d.s[0],d.p[0]),y2=Math.max(d.s[1],d.p[1]);
     sel=new Set(S.items.filter(o=>o.x>=x&&o.x<=x2&&o.y>=y&&o.y<=y2).map(o=>o.id));return}
   if(d.type=='laser')return;
+  if(d.type=='close'&&!d.moved)S.charts.splice(d.i,1);
   if(d.type=='ink'&&d.t.temp){d.t.end=Date.now()+5000;return}
   if(d.before!=copyS()){hist.push(d.before);persist()}
 };
@@ -182,13 +203,15 @@ onkeydown=e=>{const m=e.ctrlKey||e.metaKey;
   if(m&&e.key=='d'){e.preventDefault();$('#dup').click()}};
 
 /* ---------- scenes and export ---------- */
-function show(i){view=i;drag=null;document.body.classList.toggle('view',i!=null);
+function show(i){if(view==null&&i!=null)liveCam=cam;
+  cam=i!=null?{z:1,x:0,y:0}:liveCam;view=i;$('#zfit').textContent=Math.round(cam.z*100)+'%';drag=null;document.body.classList.toggle('view',i!=null);
   $('#list').innerHTML='';scenes.forEach((s,n)=>{const b=document.createElement('button');b.textContent='Scene '+(n+1);if(n==i)b.className='on';b.onclick=()=>show(n);$('#list').append(b)})}
-$('#save').onclick=()=>{if(anim)return;scenes.push({...JSON.parse(copyS()),W,H});persist();show(null);toast('Scene '+scenes.length+' saved')};
+$('#save').onclick=()=>{if(anim)return;scenes.push(snap());persist();show(null);toast('Scene '+scenes.length+' saved')};
 $('#back').onclick=()=>show(null);
 $('#remove').onclick=()=>{scenes.splice(view,1);persist();show(null)};
-function image(s){const c=document.createElement('canvas'),g=c.getContext('2d');c.width=s.W*2;c.height=s.H*2;g.scale(2,2);g.fillStyle='#fff';g.fillRect(0,0,s.W,s.H);render(g,s,false);return c}
-const current=()=>view!=null?scenes[view]:{...JSON.parse(copyS()),W,H};
+function image(s){const c=document.createElement('canvas'),g=c.getContext('2d');c.width=s.W*2;c.height=s.H*2;g.scale(2,2);g.fillStyle='#fff';g.fillRect(0,0,s.W,s.H);g.scale(s.z||1,s.z||1);g.translate(-(s.px||0),-(s.py||0));render(g,s,false);return c}
+const snap=()=>({...JSON.parse(copyS()),W,H,z:cam.z,px:cam.x,py:cam.y});
+const current=()=>view!=null?scenes[view]:snap();
 $('#copy').onclick=()=>{
   try{const blob=new Promise(r=>image(current()).toBlob(r,'image/png'));
     navigator.clipboard.write([new ClipboardItem({'image/png':blob})]).then(()=>toast('Image copied'),()=>toast('Copy was blocked. Open the page over https.'))}
@@ -205,6 +228,6 @@ function pdf(list){
 }
 $('#onePdf').onclick=()=>pdf([scenes[view]]);$('#allPdf').onclick=()=>pdf(scenes);
 
-try{const d=JSON.parse(localStorage.getItem('baseTen'));if(d){S=d.S;scenes=d.scenes;nextId=d.nextId;$('#chartBtn').classList.toggle('on',!S.chart||S.chart.on)}}catch(e){}
+try{const d=JSON.parse(localStorage.getItem('baseTen'));if(d){S=d.S;scenes=d.scenes;nextId=d.nextId;S.charts=S.charts||[]}}catch(e){}
 show(null);requestAnimationFrame(frame);
 </script></body></html>
